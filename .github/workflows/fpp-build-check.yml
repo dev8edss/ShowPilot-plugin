@@ -1,0 +1,47 @@
+# Test-only workflow for PR #29 (lives on changeover-fpp10-build-test, not on the PR branch).
+# Builds the native plugin inside FPP's official Docker images, 10.0 to 10.4, the way
+# fpp_install.sh / fpp_upgrade.sh do (`make clean && make SRCDIR=/opt/fpp/src`), and
+# lints the listener. Runs on GitHub's runners only; nothing is deployed or released.
+
+name: FPP build check (PR 29)
+
+on:
+  push:
+    branches: [changeover-fpp10-build-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fpp: ["10.0", "10.1", "10.2", "10.4"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: showpilot-plugin
+
+      - name: Build in falconchristmas/fpp:${{ matrix.fpp }}
+        run: |
+          docker run --rm --entrypoint /bin/bash \
+            -v "$PWD/showpilot-plugin:/work/showpilot-plugin" -w /work/showpilot-plugin \
+            "falconchristmas/fpp:${{ matrix.fpp }}" -c '
+              set -eo pipefail
+              echo "== FPP source: $(git -C /opt/fpp describe --tags 2>/dev/null || echo unknown)"
+              if grep -q "GetLevelCount" /opt/fpp/src/playlist/Playlist.h; then
+                echo "== Playlist::GetLevelCount() exists here: spIsNested uses it"
+              else
+                echo "== No Playlist::GetLevelCount() here: spIsNested uses the GetCurrentStatus() fallback"
+              fi
+              ls -la /opt/fpp/src/libfpp.so
+              make clean
+              make SRCDIR=/opt/fpp/src 2>&1 | tee build.log
+              if grep -qi "warning:" build.log; then echo "== Compiler warnings found"; exit 1; fi
+              ls -la lib*.so
+              php -l showpilot_listener.php
+            '
